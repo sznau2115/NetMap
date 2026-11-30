@@ -1,3 +1,4 @@
+# backend/app/models/device.py
 from sqlalchemy import Column, Integer, String, Float, ForeignKey
 from sqlalchemy.orm import relationship
 

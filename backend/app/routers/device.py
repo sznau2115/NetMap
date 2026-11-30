@@ -1,7 +1,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-
+from app.services.ping import ping_host
 from app.database import get_db
 from app.models.device import Device
 from app.models.floor import Floor
@@ -69,3 +69,33 @@ def delete_device(device_id: int, db: Session = Depends(get_db)):
     db.commit()
 
     return {"message": "Device deleted"}
+
+@router.get("/devices/{device_id}/ping")
+def check_device_ping(
+    device_id: int,
+    db: Session = Depends(get_db)
+):
+    device = db.query(Device).filter(
+        Device.id == device_id
+    ).first()
+
+    if not device:
+        raise HTTPException(
+            status_code=404,
+            detail="Device not found"
+        )
+
+    if not device.ip_address:
+        raise HTTPException(
+            status_code=400,
+            detail="Device has no IP address"
+        )
+
+    result = ping_host(device.ip_address)
+
+    return {
+        "device_id": device.id,
+        "device_name": device.name,
+        "ip_address": device.ip_address,
+        **result
+    }

@@ -6,7 +6,7 @@ from sqlalchemy import text
 from pathlib import Path
 from app.database import Base, engine, get_db
 from app import models
-from app.routers import floor, device
+from app.routers import floor, device, connection
 
 app = FastAPI(
     title="NetMap API",
@@ -36,6 +36,7 @@ Base.metadata.create_all(bind=engine)
 
 app.include_router(floor.router)
 app.include_router(device.router)
+app.include_router(connection.router)
 
 @app.get("/")
 def root():
