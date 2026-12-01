@@ -5,6 +5,11 @@ from app.services.ping import ping_host
 from app.database import get_db
 from app.models.device import Device
 from app.models.floor import Floor
+from app.models.ping_history import PingHistory
+from app.schemas.ping import PingHistoryResponse
+
+
+MAX_HISTORY_PER_DEVICE = 1000
 
 router = APIRouter(prefix="/api", tags=["Devices"])
 
@@ -58,40 +63,39 @@ def create_device(
     return device
 
 
-@router.delete("/devices/{device_id}")
-def delete_device(device_id: int, db: Session = Depends(get_db)):
+@router.get("/devices/{device_id}/ping")
+def check_device_ping(device_id: int, db: Session = Depends(get_db)):
     device = db.query(Device).filter(Device.id == device_id).first()
 
     if not device:
         raise HTTPException(status_code=404, detail="Device not found")
 
-    db.delete(device)
-    db.commit()
-
-    return {"message": "Device deleted"}
-
-@router.get("/devices/{device_id}/ping")
-def check_device_ping(
-    device_id: int,
-    db: Session = Depends(get_db)
-):
-    device = db.query(Device).filter(
-        Device.id == device_id
-    ).first()
-
-    if not device:
-        raise HTTPException(
-            status_code=404,
-            detail="Device not found"
-        )
-
     if not device.ip_address:
-        raise HTTPException(
-            status_code=400,
-            detail="Device has no IP address"
-        )
+        raise HTTPException(status_code=400, detail="Device has no IP address")
 
     result = ping_host(device.ip_address)
+
+    record = PingHistory(
+        device_id=device.id,
+        status=result["status"],
+        latency_ms=result["latency_ms"]
+    )
+    db.add(record)
+    db.commit()
+
+    # Ograniczenie rozmiaru historii: zostaw tylko najnowsze pomiary
+    old_ids = (
+        db.query(PingHistory.id)
+        .filter(PingHistory.device_id == device.id)
+        .order_by(PingHistory.checked_at.desc(), PingHistory.id.desc())
+        .offset(MAX_HISTORY_PER_DEVICE)
+        .all()
+    )
+    if old_ids:
+        db.query(PingHistory).filter(
+            PingHistory.id.in_([row[0] for row in old_ids])
+        ).delete(synchronize_session=False)
+        db.commit()
 
     return {
         "device_id": device.id,
@@ -99,3 +103,28 @@ def check_device_ping(
         "ip_address": device.ip_address,
         **result
     }
+
+
+@router.get(
+    "/devices/{device_id}/ping/history",
+    response_model=list[PingHistoryResponse]
+)
+def get_ping_history(
+    device_id: int,
+    limit: int = 50,
+    db: Session = Depends(get_db)
+):
+    device = db.query(Device).filter(Device.id == device_id).first()
+
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    limit = max(1, min(limit, MAX_HISTORY_PER_DEVICE))
+
+    return (
+        db.query(PingHistory)
+        .filter(PingHistory.device_id == device_id)
+        .order_by(PingHistory.checked_at.desc(), PingHistory.id.desc())
+        .limit(limit)
+        .all()
+    )

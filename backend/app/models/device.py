@@ -41,3 +41,9 @@ class Device(Base):
         back_populates="target_device",
         cascade="all, delete-orphan"
     )
+    
+    ping_history = relationship(
+        "PingHistory",
+        back_populates="device",
+        cascade="all, delete-orphan"
+    )
