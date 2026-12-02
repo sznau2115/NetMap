@@ -1,17 +1,32 @@
 # backend/app/routers/floor.py
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
-from sqlalchemy.orm import Session
-from pathlib import Path
 import uuid
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models.floor import Floor
 from app.models.building import Building
+from app.models.floor import Floor
+from app.schemas.floor import FloorCreate, FloorResponse, FloorUpdate
+from app.services.files import UPLOAD_DIR, delete_plan_file
 
 router = APIRouter(prefix="/api", tags=["Floors"])
 
 
-@router.get("/buildings/{building_id}/floors")
+def get_floor_or_404(floor_id: int, db: Session) -> Floor:
+    floor = db.query(Floor).filter(Floor.id == floor_id).first()
+
+    if not floor:
+        raise HTTPException(status_code=404, detail="Floor not found")
+
+    return floor
+
+
+@router.get(
+    "/buildings/{building_id}/floors",
+    response_model=list[FloorResponse]
+)
 def get_floors(building_id: int, db: Session = Depends(get_db)):
     building = db.query(Building).filter(
         Building.id == building_id
@@ -20,15 +35,17 @@ def get_floors(building_id: int, db: Session = Depends(get_db)):
     if not building:
         raise HTTPException(status_code=404, detail="Building not found")
 
-    return db.query(Floor).filter(
-        Floor.building_id == building_id
-    ).all()
+    return db.query(Floor).filter(Floor.building_id == building_id).all()
 
 
-@router.post("/buildings/{building_id}/floors")
+@router.post(
+    "/buildings/{building_id}/floors",
+    response_model=FloorResponse,
+    status_code=201
+)
 def create_floor(
     building_id: int,
-    name: str,
+    data: FloorCreate,
     db: Session = Depends(get_db)
 ):
     building = db.query(Building).filter(
@@ -38,7 +55,7 @@ def create_floor(
     if not building:
         raise HTTPException(status_code=404, detail="Building not found")
 
-    floor = Floor(name=name, building_id=building_id)
+    floor = Floor(name=data.name, building_id=building_id)
 
     db.add(floor)
     db.commit()
@@ -46,8 +63,40 @@ def create_floor(
 
     return floor
 
-UPLOAD_DIR = Path(__file__).resolve().parents[2] / "uploads"
-UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+@router.get("/floors/{floor_id}", response_model=FloorResponse)
+def get_floor(floor_id: int, db: Session = Depends(get_db)):
+    return get_floor_or_404(floor_id, db)
+
+
+@router.patch("/floors/{floor_id}", response_model=FloorResponse)
+def update_floor(
+    floor_id: int,
+    data: FloorUpdate,
+    db: Session = Depends(get_db)
+):
+    floor = get_floor_or_404(floor_id, db)
+
+    floor.name = data.name
+
+    db.commit()
+    db.refresh(floor)
+
+    return floor
+
+
+@router.delete("/floors/{floor_id}")
+def delete_floor(floor_id: int, db: Session = Depends(get_db)):
+    floor = get_floor_or_404(floor_id, db)
+
+    plan_image = floor.plan_image
+
+    db.delete(floor)
+    db.commit()
+
+    delete_plan_file(plan_image)
+
+    return {"message": "Floor deleted"}
 
 
 @router.post("/floors/{floor_id}/plan")
@@ -56,15 +105,7 @@ async def upload_floor_plan(
     file: UploadFile = File(...),
     db: Session = Depends(get_db)
 ):
-    floor = db.query(Floor).filter(
-        Floor.id == floor_id
-    ).first()
-
-    if not floor:
-        raise HTTPException(
-            status_code=404,
-            detail="Floor not found"
-        )
+    floor = get_floor_or_404(floor_id, db)
 
     extension = Path(file.filename).suffix.lower()
 
@@ -74,9 +115,6 @@ async def upload_floor_plan(
             detail="Only PNG and JPG files are allowed"
         )
 
-    filename = f"{uuid.uuid4().hex}{extension}"
-    file_path = UPLOAD_DIR / filename
-
     content = await file.read()
 
     if len(content) > 10 * 1024 * 1024:
@@ -85,12 +123,17 @@ async def upload_floor_plan(
             detail="File is too large (maximum 10 MB)"
         )
 
-    file_path.write_bytes(content)
+    filename = f"{uuid.uuid4().hex}{extension}"
+    (UPLOAD_DIR / filename).write_bytes(content)
 
+    old_plan = floor.plan_image
     floor.plan_image = f"/uploads/{filename}"
 
     db.commit()
     db.refresh(floor)
+
+    # Stary plik kasujemy dopiero po udanym zapisie nowego
+    delete_plan_file(old_plan)
 
     return {
         "message": "Floor plan uploaded",
