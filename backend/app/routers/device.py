@@ -73,7 +73,6 @@ def update_device(
     changes = data.model_dump(exclude_unset=True)
 
     for field, value in changes.items():
-        # Tylko adres IP może być pusty (null), reszta jest wymagana w bazie
         if value is None and field != "ip_address":
             continue
         setattr(device, field, value)
