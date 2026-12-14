@@ -7,11 +7,24 @@ from pathlib import Path
 from app.database import Base, engine, get_db
 from app import models
 from app.routers import floor, device, connection, building, stats
+import asyncio
+from contextlib import asynccontextmanager, suppress
+from app.services.monitor import monitoring_loop
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    task = asyncio.create_task(monitoring_loop())
+
+    yield
+    task.cancel()
+    with suppress(asyncio.CancelledError):
+        await task
 
 app = FastAPI(
     title="NetMap API",
     description="Network infrastructure visualization and monitoring",
-    version="0.1.0"
+    version="0.1.0",
+    lifespan=lifespan
 )
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -38,6 +51,7 @@ app.include_router(floor.router)
 app.include_router(device.router)
 app.include_router(connection.router)
 app.include_router(building.router)
+app.include_router(stats.router)
 @app.get("/")
 def root():
     return {
